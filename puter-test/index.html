@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body>
+<pre id="out">loading</pre>
+<script src="https://js.puter.com/v2/"></script>
+<script>
+const log = (k, v) => { document.getElementById('out').textContent += '\n' + k + ': ' + (typeof v === 'string' ? v : JSON.stringify(v)); window.__res = window.__res || {}; window.__res[k] = String(v && (v.message || v.toString && v.toString()) || v); };
+window.addEventListener('load', async () => {
+  log('has_puter', typeof puter !== 'undefined');
+  try { log('signedIn', await puter.auth.isSignedIn()); } catch (e) { log('isSignedIn_err', e.message || e); }
+  try { const r = await puter.ai.chat('ענה במשפט אחד בעברית: מה השעה?', { model: 'openai/gpt-5.4-nano' }); log('chat_ok', (r && (r.message && r.message.content || r.text)) || r); }
+  catch (e) { log('chat_err', (e && (e.message || e.error || JSON.stringify(e))) || String(e)); }
+  try { const t = await puter.ai.img2txt('https://assets.puter.site/letter.png'); log('ocr_ok', String(t).slice(0, 200)); }
+  catch (e) { log('ocr_err', (e && (e.message || JSON.stringify(e))) || String(e)); }
+  log('done', 'yes');
+});
+</script></body></html>
