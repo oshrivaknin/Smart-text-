@@ -22,6 +22,7 @@
     return (D[l] = { rank, del });
   }
   const PREF = /^(?:וכש|ושה|וש|וה|וב|ול|ומ|וכ|כש|שה|שב|של|שמ|ה|ו|ב|ל|מ|ש|כ)/;
+  let PLACESET = null;
   function known(w, l) {
     if (USER.has(w)) return true;
     const d = dict(l); if (d.rank.has(w)) return true;
@@ -83,6 +84,7 @@
   }
   // things that are never spelling mistakes
   function skip(word, ctx, anyLength) {
+    if (!PLACESET) PLACESET = new Set(PLACES);
     const l = langOf(word); if (!l) return true;
     if (/\d/.test(word) || /["'״׳]/.test(word.slice(1, -1)) || /[-_./@#]/.test(word)) return true; // codes, acronyms (מק"ט), SKUs
     const w = norm(word, l);
@@ -92,7 +94,9 @@
       if (/^[A-Z]/.test(word) && ctx && !ctx.sentenceStart) return true; // a capitalised word mid-sentence: a name or brand
     }
     if (ctx && ctx.isName && ctx.isName(word)) return true;
-    if (BRANDS.has(w) || BRANDS.has(w.replace(/^[ובלמהשכ]/, '')) || PLACES.includes(w) || PLACES.includes(w.replace(/^(?:וב|ול|ומ|וה|ב|ל|מ|ה|ו)/, ''))) return true;
+    // brand / place names protect only whole words that are not ordinary dictionary words (a place like «בת ים» must not protect «בת»)
+    const prot = x => BRANDS.has(x) || (PLACESET.has(x) && !known(x, l));
+    if (prot(w) || prot(w.replace(/^[ובלמהשכ]/, '')) || prot(w.replace(/^(?:וב|ול|ומ|וה)/, ''))) return true;
     return false;
   }
   // full diagnosis. sure = high-confidence real misspelling (only these are marked in red)
@@ -139,14 +143,7 @@
   const WORD = /[א-ת][א-ת'"״׳]*[א-ת]|[A-Za-z][A-Za-z']*[A-Za-z]|[א-ת]{1}|[A-Za-z0-9][A-Za-z0-9\-_.]*\d[A-Za-z0-9\-_.]*/g;
   // context rules: a real word that is wrong in its place (local, no AI). Kept narrow so correct text is never marked.
   const PASTM = 'אמר|הלך|הביא|קנה|נתן|לקח|שאל|ביקש|חזר|יצא|בא|הסיע|צעק|כעס|צחק|עבד|קרא|הכין|סיפר|התקשר|שלח|ראה|אוהב|עובד|הולך|אומר|נוסע|רוצה|מבקש|יודע|חושב';
-  const CTX = [
-    { w: 'הבא', fix: 'אבא', next: new RegExp(`^(?:${PASTM}|שלי|ואמא|והמא)$`) },
-    { w: 'והבא', fix: 'ואבא', next: new RegExp(`^(?:${PASTM}|הלכו|אמרו|נסעו|באו|שלי)$`) },
-    { w: 'והבא', fix: 'ואבא', prev: /^(?:אמא|המא|ה?אימא)$/ },
-    { w: 'והמא', fix: 'ואמא', prev: /^(?:אבא|הבא)$/ },
-    { w: 'להבא', fix: 'לאבא', next: /^(?:שלי)$/ },
-    { w: 'הימא', fix: 'אמא' }
-  ];
+  const CTX = []; // no fixed error lists: context errors are found by the AI proofreader
   function contextFix(w, next, prev) {
     for (const c of CTX) if (w === c.w && (!c.next || c.next.test(next || '')) && (!c.prev || c.prev.test(prev || ''))) return { ok: false, sure: true, fix: c.fix, ops: diff(w, c.fix), sugg: [c.fix], ctx: true };
     return null;

@@ -32,16 +32,18 @@
   const text = r => r == null ? '' : typeof r === 'string' ? r : r.message ? (typeof r.message.content === 'string' ? r.message.content : Array.isArray(r.message.content) ? r.message.content.map(x => x.text || '').join('') : '') : (r.text || String(r));
   function json(s) { s = String(s || '').replace(/```(?:json)?/g, ''); const a = s.search(/[\[{]/), b = Math.max(s.lastIndexOf(']'), s.lastIndexOf('}')); if (a < 0 || b < a) throw new Error('no json'); return JSON.parse(s.slice(a, b + 1)); }
   // stronger model first; if it is not available on this account, fall back to the light one (remembered on this device)
-  const chat = (prompt, ms, only) => guard(async p => {
-    if (only) return text(await p.ai.chat(prompt, { model: only }));
+  // returns {text, model}; stronger model first, falls back if a model is not available on this account (remembered on this device)
+  const chatX = (prompt, ms, only) => guard(async p => {
+    if (only) return { text: text(await p.ai.chat(prompt, { model: only })), model: only };
     let first = 0; try { first = Math.max(0, MODELS.indexOf(localStorage.getItem(MKEY))); } catch (e) { }
     let last;
     for (let i = first; i < MODELS.length; i++) {
-      try { const r = text(await p.ai.chat(prompt, { model: MODELS[i] })); if (r) { try { localStorage.setItem(MKEY, MODELS[i]); } catch (e) { } return r; } }
+      try { const r = text(await p.ai.chat(prompt, { model: MODELS[i] })); if (r) { try { localStorage.setItem(MKEY, MODELS[i]); } catch (e) { } return { text: r, model: MODELS[i] }; } }
       catch (e) { if (isQuota(e)) throw e; last = e; }
     }
     throw last || new Error('no answer');
   }, ms || 25000);
+  const chatT = (prompt, ms, only) => chatX(prompt, ms, only).then(r => r.text);
 
   // ---------- verbatim check helpers ----------
   const norm = s => String(s).replace(/[֑-ׇ]/g, '').replace(/[״"]/g, '"').replace(/[׳']/g, "'").replace(/\s+/g, ' ').trim();
@@ -56,7 +58,7 @@
         `דרישה/הערה כללית שחלה על כל הפריטים — העתק לכל שורה. "שניהם"/"בהתאמה" — חלק לפי הסדר.\n`
         : `פורמט: {"columns":[{"id":"c1","title":"..."}],"rows":[{"c1":"..."}]}\nבחר עמודות מתאימות לתוכן (למשל פריט, כמות, תאריך, אחראי, הערות). שורה לכל פריט/משימה/רשומה.\n`) +
       `חובה: כל ערך מועתק מילה במילה מהטקסט — בלי לתרגם, בלי לתקן כתיב, בלי לשנות ניסוח ובלי להמציא. ערך ריק = "". השמט ברכות, שמות פנייה ונימוסים (שלום, בוקר טוב, תודה, שבת שלום...).\n\nהטקסט:\n"""\n${src}\n"""`;
-    const t0 = Date.now(), r = json(await chat(prompt, 30000));
+    const t0 = Date.now(), r = json(await chatT(prompt, 30000));
     const columns = fixed ? cols.map(c => ({ id: c.id, title: c.title })) : (r.columns || []).filter(c => c && c.id).map(c => ({ id: String(c.id), title: String(c.title || c.id) }));
     const rawRows = Array.isArray(r) ? r : (r.rows || []);
     if (!rawRows.length || !columns.length) throw new Error('empty');
@@ -92,38 +94,63 @@
     return { columns: used, rows, stats: { ms: Date.now() - t0, dropped, missing: real.length } };
   }
 
-  // ---------- spelling: the model reads every sentence in context ----------
-  // returns [{w, fix, s, e, occ}] — exact position in the text (the same word can be right in one sentence and wrong in another)
-  function sentences(src) { const out = []; const re = /[^.!?\n]+[.!?]*/g; let m; while ((m = re.exec(src))) if (m[0].trim()) out.push({ t: m[0], s: m.index }); return out; }
-  function spellPrompt(src) {
-    const ss = sentences(src);
-    return { ss, prompt: `אתה מגיה מקצועי לעברית ולאנגלית. לפניך משפטים ממוספרים. קרא כל משפט בשלמותו והבן את משמעותו, ואז בדוק כל מילה: האם היא כתובה נכון והאם היא המילה שהכותב התכוון אליה בהקשר הזה.\n` +
-      `שגיאה היא גם מילה שקיימת במילון אבל לא מתאימה למשפט (למשל «בבוקר שתיתי כוס כפה» — צריך «קפה»; «הוא סגר את הדלת» — תקין). אותה מילה יכולה להיות תקינה במשפט אחד ושגויה באחר.\n` +
-      `סוגי שגיאות: אותיות שנשמעות דומה (א/ה/ע, ט/ת, כ/ח/ק, ס/ש, ב/ו), אות סופית שגויה או אות סופית חסרה, אות חסרה או מיותרת, אותיות הפוכות.\n` +
-      `אל תסמן: שמות אנשים ומקומות, מותגים, מק"טים, מספרים, קודים, קיצורים, מונחים מקצועיים, סלנג, פיסוק, סגנון, או מילה שתקינה גם בכתיב מלא וגם בכתיב חסר. אל תשנה ניסוח ואל תחליף מילה בנרדפת — רק תיקון כתיב של אותה מילה.\n` +
-      `החזר JSON בלבד: [{"n":מספר המשפט,"w":"המילה בדיוק כפי שכתובה, כולל ו/ה/ב/ל/מ/ש בתחילתה","fix":"המילה המתוקנת"}]. אם אין שגיאות החזר [].\n\n` +
-      ss.map((x, i) => `[${i + 1}] ${x.t.trim()}`).join('\n') };
-  }
-  function locate(src, ss, list) {
-    const L = '\\p{L}\\p{N}', out = [];
-    for (const x of list) {
-      if (!x || !x.w || !x.fix) continue;
-      const w = String(x.w).trim().replace(/^[\s"'«(]+|[\s"'»).,!?:;]+$/g, ''), fix = String(x.fix).trim().replace(/^[\s"'«(]+|[\s"'»).,!?:;]+$/g, '');
-      if (!w || !fix || w === fix) continue;
-      const re = new RegExp(`(?<![${L}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![${L}])`, 'gu');
-      const sn = ss[(+x.n || 0) - 1];
-      const all = [...src.matchAll(re)].map(m => m.index);
-      let at = sn ? all.find(a => a >= sn.s && a < sn.s + sn.t.length) : undefined;
-      if (at === undefined && all.length === 1) at = all[0];        // sentence number missing but the word is unique
-      if (at === undefined || out.some(o => o.s === at)) continue;
-      out.push({ w, fix, s: at, e: at + w.length, occ: all.indexOf(at) });
+  // ---------- proofreading: the model returns the corrected text; the code compares and marks what changed ----------
+  const NK = w => String(w).replace(/[֑-ׇ]/g, '').replace(/[״"]/g, '"').replace(/[׳']/g, "'").toLowerCase();
+  function toks(str) { const out = []; const re = /[\p{L}\p{N}][\p{L}\p{N}'"״׳\-]*/gu; let m; while ((m = re.exec(str))) { const w = m[0].replace(/[\-'"״׳]+$/, ''); out.push({ w, s: m.index, e: m.index + w.length, k: NK(w) }); } return out; }
+  function lev(a, b) { const m = a.length, n = b.length; let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
+  // word alignment (LCS) between the original and the corrected text → pairs of (original word, corrected word)
+  function align(A, B) {
+    const n = A.length, m = B.length, W = m + 1, dp = new Uint16Array((n + 1) * W);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i * W + j] = A[i].k === B[j].k ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+    const pairs = [], gaps = []; let i = 0, j = 0, gi = 0, gj = 0;
+    const flush = () => { const a = A.slice(gi, i), b = B.slice(gj, j); if (a.length || b.length) { if (a.length === b.length) a.forEach((x, t) => pairs.push([x, b[t]])); else gaps.push([a, b]); } };
+    while (i < n && j < m) {
+      if (A[i].k === B[j].k) { flush(); i++; j++; gi = i; gj = j; }
+      else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++;
     }
-    return out;
+    i = n; j = m; flush();
+    return { pairs, gaps, same: dp[0] };
   }
+  function extract(raw) {
+    const t = String(raw || '');
+    let m = /<תיקון>\s*([\s\S]*?)\s*<\/תיקון>/.exec(t) || /<fixed>\s*([\s\S]*?)\s*<\/fixed>/i.exec(t);
+    if (m) return m[1];
+    m = /<תיקון>\s*([\s\S]*)$/.exec(t); if (m) return m[1].replace(/<רשימה>[\s\S]*$/, '');
+    try { const j = json(t); if (j && typeof j.corrected === 'string') return j.corrected; } catch (e) { }
+    return null;
+  }
+  const PROMPT = src => `אתה מגיה מקצועי לעברית ולאנגלית. המשימה: לתקן רק שגיאות כתיב בטקסט שבין <מקור> ל-</מקור>.\n` +
+    `קרא כל משפט בשלמותו והבן את משמעותו. בדוק כל מילה — גם מילה שקיימת במילון — האם היא המילה שהכותב התכוון אליה בהקשר של המשפט.\n` +
+    `תקן: אות חסרה, אות מיותרת, אות שגויה (כולל אותיות שנשמעות דומה: א/ה/ע, ט/ת, כ/ח/ק, ס/ש, ב/ו), אותיות הפוכות, אות סופית שגויה.\n` +
+    `אל תשנה: ניסוח, סדר מילים, פיסוק, שורות, סגנון, מילים נרדפות, שמות, מותגים, מספרים, קודים ומק"טים. אל תוסיף ואל תמחק מילים. כתיב מלא וכתיב חסר תקניים — השאר כמו שהם.\n` +
+    `אם יש שתי אפשרויות תיקון (למשל זכר/נקבה), בחר לפי ההקשר; אם אין הקשר — בחר את הצורה הקרובה ביותר למה שנכתב.\n` +
+    `ענה בדיוק בפורמט הזה, בלי שום דבר נוסף:\n<תיקון>\nהטקסט המלא אחרי התיקון, שורה בשורה כמו המקור\n</תיקון>\n<רשימה>\nמילה שגויה → מילה מתוקנת (שורה לכל תיקון, או «אין»)\n</רשימה>\n\n<מקור>\n${src}\n</מקור>`;
+  function chunks(src, max) { const out = []; let a = 0; while (a < src.length) { let b = Math.min(src.length, a + max); if (b < src.length) { const nl = src.lastIndexOf('\n', b); const dot = src.lastIndexOf('. ', b); const cut = Math.max(nl > a + max / 2 ? nl : -1, dot > a + max / 2 ? dot + 1 : -1); if (cut > a) b = cut; } out.push({ s: a, t: src.slice(a, b) }); a = b; } return out; }
+  // returns hits [{w, fix, s, e, occ}]; SmartAI.lastDebug holds what was sent, the raw answer and every accepted / rejected change
   async function spell(src, opt) {
-    const { ss, prompt } = spellPrompt(src);
-    const r = json(await chat(prompt, 30000, opt && opt.model));
-    return locate(src, ss, Array.isArray(r) ? r : r.errors || []);
+    const dbg = { at: new Date().toISOString(), parts: [], accepted: [], rejected: [] }; SmartAI.lastDebug = dbg;
+    const parts = chunks(src, 2500), hits = [];
+    await Promise.all(parts.map(async (pc, pi) => {
+      const prompt = PROMPT(pc.t), d = { sent: prompt, model: '', raw: '', corrected: null, error: '' }; dbg.parts[pi] = d;
+      try { const r = await chatX(prompt, 40000, opt && opt.model); d.raw = r.text; d.model = r.model; }
+      catch (e) { d.error = e.quota ? 'quota' : (e.message || String(e)); throw e; }
+      const fixed = extract(d.raw); d.corrected = fixed;
+      if (fixed == null) { d.error = 'לא התקבל טקסט מתוקן בפורמט הנדרש'; throw new Error('bad response'); }
+      const A = toks(pc.t), B = toks(fixed), al = align(A, B);
+      if (A.length && al.same < A.length * 0.6) { d.error = 'ה-AI שכתב את הטקסט במקום לתקן כתיב — התשובה נדחתה'; throw new Error('rewrite'); }
+      for (const [a, b] of al.gaps) dbg.rejected.push({ w: a.map(x => x.w).join(' '), fix: b.map(x => x.w).join(' '), why: 'שינוי במספר המילים (לא תיקון כתיב)' });
+      for (const [a, b] of al.pairs) {
+        if (a.k === b.k) continue;
+        const dist = lev(a.k, b.k), lim = Math.max(2, Math.ceil(a.k.length / 3));
+        if (/\d/.test(a.w)) { dbg.rejected.push({ w: a.w, fix: b.w, why: 'מכיל ספרות (קוד/מק"ט)' }); continue; }
+        if (dist > lim) { dbg.rejected.push({ w: a.w, fix: b.w, why: `שינוי גדול מדי (${dist} אותיות) — כנראה החלפת מילה ולא כתיב` }); continue; }
+        if (opt && opt.protect && opt.protect(a.w)) { dbg.rejected.push({ w: a.w, fix: b.w, why: 'מילה מוגנת (שם / מותג / מילון אישי)' }); continue; }
+        const h = { w: a.w, fix: b.w, s: pc.s + a.s, e: pc.s + a.e }; hits.push(h); dbg.accepted.push({ w: a.w, fix: b.w });
+      }
+    }));
+    hits.sort((x, y) => x.s - y.s);
+    for (const h of hits) { let n = 0; for (const t of toks(src)) { if (t.s === h.s) break; if (t.w === h.w) n++; } h.occ = n; }
+    return hits;
   }
 
   // ---------- OCR ----------
@@ -148,5 +175,5 @@
   }
   function setOn(v) { st.on = !!v; try { localStorage.setItem(KEY, v ? 'on' : 'off'); } catch (e) { } }
   
-  root.SmartAI = { get on() { return st.on; }, setOn, load, table, spell, spellPrompt, ocr, setModels: m => { MODELS.splice(0, MODELS.length, ...m); try { localStorage.removeItem(MKEY); } catch (e) { } }, quotaOut, clearQuota: () => { try { localStorage.removeItem(QKEY); } catch (e) { } }, model: MODEL };
+  root.SmartAI = { get on() { return st.on; }, setOn, load, table, spell, ocr, lastDebug: null, _align: align, _extract: extract, _toks: toks, setModels: m => { MODELS.splice(0, MODELS.length, ...m); try { localStorage.removeItem(MKEY); } catch (e) { } }, quotaOut, clearQuota: () => { try { localStorage.removeItem(QKEY); } catch (e) { } }, model: MODEL };
 })(typeof self !== 'undefined' ? self : this);

@@ -1,0 +1,41 @@
+<!doctype html><html lang="he" dir="rtl" translate="no"><head><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>בדיקת הגהה — 41 משפטים</title>
+<style>body{font:15px Arial;margin:10px;background:#111;color:#eee}button,select{font:16px Arial;padding:10px 14px;border-radius:10px;border:1px solid #5c5;background:#1b2a1b;color:#cfc;margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #333;padding:5px;vertical-align:top;font-size:14px}b{color:#f55}i.mis{color:#f55;font-style:normal;font-weight:700}.ok{color:#5d5}.bad{color:#f66}pre{white-space:pre-wrap;font-size:12px;background:#222;padding:6px;max-height:260px;overflow:auto}</style></head><body>
+<h3>בדיקת הגהה אמיתית מול Puter</h3>
+<p>אותו קוד ואותה הוראה כמו באפליקציה. 41 משפטים: 7 שלך + 34 חדשים (מהם 17 תקינים).</p>
+<select id="model"><option value="">כמו באפליקציה (Gemini 2.5 Flash ← GPT mini ← GPT nano)</option><option>google/gemini-2.5-flash</option><option>google/gemini-2.5-pro</option><option>openai/gpt-5.4-mini</option><option>openai/gpt-5.4</option><option>anthropic/claude-sonnet-5-5</option><option>openai/gpt-5.4-nano</option></select>
+<button id="go">▶ הרץ</button> <button id="cp" disabled>📋 העתק דוח</button> <span id="st"></span>
+<div id="sum"></div><div id="out"></div>
+<script src="words.js"></script><script src="spell.js"></script><script src="ai.js"></script><script src="cases.js"></script>
+<script>
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function markDiff(w, fix) { const a = [...w], b = [...fix], n = a.length, m = b.length; const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0, h = ''; while (i < n || j < m) { if (i < n && j < m && a[i] === b[j]) { h += esc(a[i]); i++; j++; } else if (i < n && (j >= m || L[i + 1][j] >= L[i][j + 1])) { h += '<b>' + esc(a[i]) + '</b>'; i++; } else { h += '<i class="mis">‸</i>'; j++; } } return h; }
+let report = '';
+$('go').onclick = async () => {
+  const TEXT = PROOF_CASES.map(c => c[0]).join('\n'), model = $('model').value || undefined;
+  $('st').textContent = 'בודק…'; $('out').innerHTML = ''; $('sum').innerHTML = ''; const t0 = performance.now(); let hits;
+  try { hits = await SmartAI.spell(TEXT, { model, protect: w => SmartSpell.isProtected(w, {}) }); }
+  catch (e) { const d = SmartAI.lastDebug || { parts: [] }; $('st').textContent = ''; $('sum').innerHTML = `<p class="bad">❌ הבדיקה נכשלה: ${esc(e.quota ? 'המכסה נגמרה' : e.message || e)}</p>` + d.parts.map(p => `<p>מודל: ${esc(p.model)} · ${esc(p.error)}</p><pre>${esc(p.raw || '')}</pre>`).join(''); report = 'FAILED ' + (e.message || e) + '\n' + d.parts.map(p => p.model + ' ' + p.error + '\n' + p.raw).join('\n'); $('cp').disabled = false; return; }
+  const sec = ((performance.now() - t0) / 1000).toFixed(1), d = SmartAI.lastDebug;
+  let off = 0, good = 0, errFound = 0, errTotal = 0, fp = 0, rows = '', lines = [];
+  PROOF_CASES.forEach(([sent, errs], i) => {
+    const s0 = TEXT.indexOf(sent, off); off = s0 + sent.length;
+    const f = hits.filter(h => h.s >= s0 && h.s < s0 + sent.length);
+    errTotal += errs.length; errs.forEach(([w, ...fx]) => { if (f.some(h => h.w === w && fx.includes(h.fix))) errFound++; });
+    const extra = f.filter(h => !errs.some(([w, ...fx]) => h.w === w && fx.includes(h.fix))); fp += extra.length;
+    const ok = extra.length === 0 && errs.every(([w, ...fx]) => f.some(h => h.w === w && fx.includes(h.fix))); if (ok) good++;
+    rows += `<tr><td>${i + 1}</td><td>${esc(sent)}</td><td>${errs.length ? errs.map(e => esc(e[0] + ' → ' + e.slice(1).join('/'))).join('<br>') : '<span class="ok">תקין</span>'}</td><td>${f.map(h => markDiff(h.w, h.fix) + ' → ' + esc(h.fix)).join('<br>') || '—'}</td><td class="${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✗'}</td></tr>`;
+    lines.push(`${ok ? '✓' : '✗'} ${i + 1}. ${sent} | צפוי: ${errs.map(e => e[0] + '→' + e.slice(1).join('/')).join(', ') || 'תקין'} | סומן: ${f.map(h => h.w + '→' + h.fix).join(', ') || '—'}`);
+  });
+  const models = [...new Set(d.parts.map(p => p.model))].join(', ');
+  $('sum').innerHTML = `<h4>מודל: ${esc(models)} · ${sec} שנ׳</h4><p>משפטים נכונים: <b style="color:#5d5">${good}/${PROOF_CASES.length}</b> · שגיאות שנמצאו: ${errFound}/${errTotal} · סימונים שגויים: ${fp} · שינויים שנדחו: ${d.rejected.length}</p>` +
+    (d.rejected.length ? `<p>נדחו: ${d.rejected.map(x => esc(`${x.w}→${x.fix} (${x.why})`)).join(' · ')}</p>` : '');
+  $('out').innerHTML = `<table><tr><th>#</th><th>משפט</th><th>צפוי</th><th>סומן</th><th></th></tr>${rows}</table><details><summary>התשובה המקורית של ה-AI</summary>${d.parts.map(p => '<pre>' + esc(p.raw) + '</pre>').join('')}</details>`;
+  report = `מודל: ${models} | ${sec}s | נכונים ${good}/${PROOF_CASES.length} | נמצאו ${errFound}/${errTotal} | שגויים ${fp} | נדחו ${d.rejected.length}\n` + d.rejected.map(x => `נדחה: ${x.w}→${x.fix} (${x.why})`).join('\n') + '\n' + lines.join('\n') + '\n--- RAW ---\n' + d.parts.map(p => p.raw).join('\n');
+  $('cp').disabled = false; $('st').textContent = 'הסתיים';
+};
+$('cp').onclick = async () => { try { await navigator.clipboard.writeText(report); $('cp').textContent = '✔ הועתק — הדביקו בצ׳אט'; } catch (e) { prompt('העתיקו:', report); } };
+</script></body></html>
