@@ -1,0 +1,49 @@
+<!doctype html><html lang="he" dir="rtl" translate="no"><head><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>בדיקת כתיב AI — השוואת מודלים</title>
+<style>body{font:15px Arial;margin:12px;background:#111;color:#eee}button{font:16px Arial;padding:12px 18px;border-radius:10px;border:1px solid #5c5;background:#1b2a1b;color:#cfc}
+table{border-collapse:collapse;width:100%;margin:8px 0 18px}td,th{border:1px solid #333;padding:6px;vertical-align:top}b.r{color:#f44}.ok{color:#5d5}.bad{color:#f66}small{color:#999}</style></head><body>
+<h3>בדיקת כתיב עם AI — הדוגמאות שלך</h3>
+<p>לחצו «הרץ». כל מודל מקבל את אותו טקסט ואת אותה הוראה שהאפליקציה שולחת. אם יופיע חלון התחברות של Puter — התחברו פעם אחת.</p>
+<button id="go">▶ הרץ בדיקה</button> <span id="st"></span>
+<div id="out"></div>
+<script src="words.js"></script><script src="spell.js"></script><script src="ai.js"></script>
+<script>
+const CASES = [
+  ['הבא אמר לי ללכת לבית הספר.', 'הבא', 'אבא'],
+  ['המא אמרה לי לחזור הביתה.', 'המא', 'אמא'],
+  ['אסור לעבור מאבר חציה לבד.', 'מאבר', 'מעבר'],
+  ['אני אוהב את עמ ישראל.', 'עמ', 'עם'],
+  ['אני רוצה ליכתוב מכתב.', 'ליכתוב', 'לכתוב'],
+  ['הילד אכל ארוחת בוקר טעימה.', null, null],
+  ['השחקן הבא בתור.', null, null]];
+const TEXT = CASES.map(c => c[0]).join('\n');
+const MODELS = ['google/gemini-2.5-flash', 'google/gemini-2.5-pro', 'openai/gpt-5.4-mini', 'openai/gpt-5.4', 'anthropic/claude-sonnet-5-5', 'openai/gpt-5.4-nano'];
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function mark(w, fix) { const op = (SmartSpell.diff(w, fix) || [])[0]; if (!op) return esc(w);
+  if (op.type === 'ins') return esc(w.slice(0, op.i)) + '<b class="r">‸</b>' + esc(w.slice(op.i));
+  const n = op.type === 'swap' ? 2 : op.type === 'span' ? op.n : 1; return esc(w.slice(0, op.i)) + '<b class="r">' + esc(w.slice(op.i, op.i + n)) + '</b>' + esc(w.slice(op.i + n)); }
+const okPair = (w, fix) => { if (/\d/.test(w) || SmartSpell.isProtected(w, {}) || Math.abs(w.length - fix.length) > 2) return false; const o = SmartSpell.diff(w, fix); if (!o.length || o.length > 2) return false; return !SmartSpell.check(w, {}).ok || SmartSpell.check(fix, {}).ok; };
+document.getElementById('go').onclick = async () => {
+  const out = document.getElementById('out'), st = document.getElementById('st'); out.innerHTML = '';
+  for (const model of MODELS) {
+    st.textContent = 'בודק ' + model + '…'; const t0 = performance.now(); let hits, err = '';
+    try { hits = (await SmartAI.spell(TEXT, { model })).filter(h => okPair(h.w, h.fix)); } catch (e) { err = e.quota ? 'המכסה נגמרה' : (e.message || JSON.stringify(e)); }
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    let h = `<h4>${esc(model)} <small>(${sec} שנ׳)</small></h4>`;
+    if (err) { out.insertAdjacentHTML('beforeend', h + `<p class="bad">שגיאה: ${esc(err)}</p>`); if (/quota/.test(err) || err === 'המכסה נגמרה') break; continue; }
+    let score = 0, rows = '';
+    let off = 0;
+    CASES.forEach(([sent, w, fix], i) => {
+      const s0 = TEXT.indexOf(sent, off); off = s0 + sent.length;
+      const found = hits.filter(x => x.s >= s0 && x.s < s0 + sent.length);
+      let good;
+      if (w) good = found.length === 1 && found[0].w === w && found[0].fix === fix;
+      else good = found.length === 0;
+      if (good) score++;
+      rows += `<tr><td>${i + 1}</td><td>${esc(sent)}</td><td>${found.map(x => mark(x.w, x.fix) + ' ← ' + esc(x.fix)).join('<br>') || '<small>לא סומן</small>'}</td><td class="${good ? 'ok' : 'bad'}">${good ? '✓' : '✗'}</td></tr>`;
+    });
+    out.insertAdjacentHTML('beforeend', h + `<p><b>${score}/${CASES.length}</b></p><table><tr><th>#</th><th>משפט</th><th>סומן</th><th></th></tr>${rows}</table>`);
+  }
+  st.textContent = 'הסתיים — שלחו צילום מסך של כל הדף.';
+};
+</script></body></html>
